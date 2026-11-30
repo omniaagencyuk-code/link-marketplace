@@ -34,7 +34,21 @@ const FLAG_LABELS: Record<string, string> = {
   [DIFFERENT_SELLER]: 'Someone else quoted this before',
 };
 
-export function DraftsTable({ drafts }: { drafts: DraftRow[] }) {
+export function DraftsTable({
+  drafts,
+  total,
+}: {
+  drafts: DraftRow[];
+  /**
+   * Every draft waiting, which is not `drafts.length` when the queue is
+   * bigger than a page's worth. Every button here acts on what was handed to
+   * the browser, so the difference has to be on screen: a row of controls
+   * reading "all 200" over a queue of seven thousand is read as the size of
+   * the queue, and that is exactly how somebody concludes the page is capped
+   * rather than paged.
+   */
+  total: number;
+}) {
   const router = useRouter();
   const [busy, startTransition] = useTransition();
   const [result, setResult] = useState<string | null>(null);
@@ -135,6 +149,9 @@ export function DraftsTable({ drafts }: { drafts: DraftRow[] }) {
 
   const select = (rows: DraftRow[]) => setSelected(new Set(rows.map((draft) => draft.id)));
 
+  /** More waiting than were handed over, so every count here is a slice. */
+  const behind = Math.max(0, total - drafts.length);
+
   return (
     <div className="space-y-3">
       {confident.length > 0 ? (
@@ -156,6 +173,7 @@ export function DraftsTable({ drafts }: { drafts: DraftRow[] }) {
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
             Approve all {confident.length}
+            {behind > 0 ? ' on screen' : ''}
           </Button>
         </div>
       ) : null}
@@ -177,6 +195,16 @@ export function DraftsTable({ drafts }: { drafts: DraftRow[] }) {
             are never changed by approving.
           </span>
         </div>
+      ) : null}
+
+      {behind > 0 ? (
+        <p className="rounded-lg border border-line bg-surface-sunken px-3 py-2 text-[12px] text-muted">
+          These counts are the {drafts.length.toLocaleString()} on screen, not the whole queue -{' '}
+          {behind.toLocaleString()} more {behind === 1 ? 'is' : 'are'} waiting behind them. Approving
+          these brings the next lot through. To work through all {total.toLocaleString()} without
+          holding this page open, use <strong>Approve all</strong> above: it runs in the background
+          and keeps going after you close the tab.
+        </p>
       ) : null}
 
       {selected.size > 0 ? (

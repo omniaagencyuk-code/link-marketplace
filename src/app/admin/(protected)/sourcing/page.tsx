@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { SourcingControls } from '@/components/admin/sourcing/sourcing-controls';
 import { DraftsTable } from '@/components/admin/sourcing/drafts-table';
 import { sourcingService } from '@/lib/services/sourcing-service';
+import { DRAFTS_ON_SCREEN } from '@/lib/sourcing/queue';
 import { eligibleCount, latestApprovalRun } from '@/lib/services/draft-approval-run';
 import { latestPublishRun, publishableCount } from '@/lib/services/website-publish-run';
 import { ApproveAll } from '@/components/admin/sourcing/approve-all';
@@ -73,7 +74,7 @@ async function load() {
     // Paged and filtered inside the service. Asking for a page and dropping
     // the contested rows afterwards is what made this queue appear to refill
     // forever.
-    sourcingService.pendingDrafts(200).catch(() => ({ rows: [], total: 0 })),
+    sourcingService.pendingDrafts(DRAFTS_ON_SCREEN).catch(() => ({ rows: [], total: 0 })),
     // Both cheap: a count and a one-row read. They are here rather than in
     // the component so the button knows its own number before it renders.
     eligibleCount('confident').catch(() => 0),
@@ -347,7 +348,7 @@ export default async function SourcingPage() {
               </p>
             </div>
           ) : (
-            <DraftsTable drafts={drafts} />
+            <DraftsTable drafts={drafts} total={draftsWaiting} />
           )}
         </CardContent>
       </Card>

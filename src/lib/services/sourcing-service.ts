@@ -598,9 +598,11 @@ export const sourcingService = {
       Who last quoted us a price for the listings these updates would change.
 
       Asked only for the slice being shown and only for the matched ones, so
-      it is one small query rather than a read of two tables - and asked at
-      all because an update from a seller we have never heard from is the one
-      thing in this queue that can cost money while looking routine.
+      it is a handful of keyed reads rather than a read of two tables - and
+      asked at all because an update from a seller we have never heard from
+      is the one thing in this queue that can cost money while looking
+      routine. It was one read while the slice was two hundred; the batches
+      run together, so a bigger page costs the same wait.
     */
     const quotedBy = await lastQuotedBy(
       mine
@@ -1496,12 +1498,25 @@ async function lastQuotedBy(websiteIds: string[]): Promise<Map<string, string>> 
   const wanted = [...new Set(websiteIds.filter(Boolean))];
   if (wanted.length === 0) return found;
 
+  /*
+    The batches are independent reads, so they go together rather than one
+    after another. At two hundred drafts on screen there was one of them and
+    the difference did not exist; at a thousand there are five, and five
+    sequential round trips to London is four of them spent waiting for
+    nothing. Concurrency is the whole of the change - the batching itself is
+    still there, and still for the reason above.
+  */
   const supabase = getAdminScopedClient();
-  for (const group of chunk(wanted, 200)) {
-    const { data, error } = await supabase
-      .from('website_commercials')
-      .select('website_id, inbound_emails:source_email_id (from_address)')
-      .in('website_id', group);
+  const batches = await Promise.all(
+    chunk(wanted, 200).map((group) =>
+      supabase
+        .from('website_commercials')
+        .select('website_id, inbound_emails:source_email_id (from_address)')
+        .in('website_id', group),
+    ),
+  );
+
+  for (const { data, error } of batches) {
     // Not fatal: without it the flag is absent, which is the state this queue
     // was in before. Losing the whole page over it would be worse.
     if (error) continue;
