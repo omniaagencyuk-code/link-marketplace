@@ -32,6 +32,7 @@ import {
   fromADifferentSeller,
   splitByKind,
   waitingForReview,
+  DRAFTS_ON_SCREEN,
 } from '../src/lib/sourcing/queue';
 import {
   MAX_IMAGES,
@@ -1286,6 +1287,50 @@ console.log('\n--- the queue that appeared to refill forever ---');
   // A limit of zero shows nothing and still counts honestly, which is the
   // combination a header reading "0 drafts" over a full queue came from.
   is('a zero page still knows what is behind it', waitingForReview(all, contested, 0).total, 50);
+}
+
+console.log('\n--- the queue page is paged, and says so ---');
+{
+  /*
+    The slice is not a cap on the queue, and the thing that goes wrong is
+    nobody being told which it is. The controls over the table read "all 200"
+    - the length of what was handed to the browser - so against a real
+    backlog they were read as the size of the queue, and the page looked like
+    it refused to show or approve more than two hundred. It had always
+    counted the rest; it just never said so beside the buttons that could not
+    reach them.
+  */
+  const draft = (domain: string) => ({ domain });
+  const queue = Array.from({ length: DRAFTS_ON_SCREEN + 500 }, (_, i) => draft(`site${i}.com`));
+  const shown = waitingForReview(queue, new Set(), DRAFTS_ON_SCREEN);
+
+  is('a page is a page', shown.rows.length, DRAFTS_ON_SCREEN);
+  is('and the total is the queue, not the page', shown.total, DRAFTS_ON_SCREEN + 500);
+  isTrue('so the page knows there is more behind it', shown.total > shown.rows.length);
+
+  // Smaller than a page: the two agree, and nothing should claim otherwise.
+  const small = waitingForReview(queue.slice(0, 40), new Set(), DRAFTS_ON_SCREEN);
+  is('a queue that fits shows all of it', small.rows.length, 40);
+  is('with nothing behind it', small.total - small.rows.length, 0);
+
+  /*
+    Both of the ways this goes quietly wrong are a prop or an argument going
+    missing, which renders perfectly and says the wrong number. Read off the
+    source, the way verify:menus asserts the header takes its menu as a prop.
+  */
+  const readFile = (at: string) => fs.readFileSync(path.join(process.cwd(), at), 'utf8');
+  const page = readFile('src/app/admin/(protected)/sourcing/page.tsx');
+  const table = readFile('src/components/admin/sourcing/drafts-table.tsx');
+
+  isTrue('the page asks for the documented page size', page.includes('pendingDrafts(DRAFTS_ON_SCREEN)'));
+  is(
+    'rather than a literal of its own',
+    /pendingDrafts\(\s*\d+\s*\)/.test(page),
+    false,
+  );
+  isTrue('and hands the table the real total', page.includes('total={draftsWaiting}'));
+  isTrue('which the table takes', /total,\s*\n\s*\}: \{/.test(table));
+  isTrue('and uses to work out what is behind the page', table.includes('total - drafts.length'));
 }
 
 console.log('\n--- ticking a page of contested domains at once ---');

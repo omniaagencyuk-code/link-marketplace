@@ -21,6 +21,27 @@
  */
 
 /**
+ * How many drafts the queue page hands to the browser at once.
+ *
+ * Not a database limit. `pendingDrafts` reads every pending draft through
+ * `readAllPages` and counts them all, so nothing here changes what is
+ * fetched or what `total` says - this only decides how many rows cross to
+ * the client and are therefore selectable in one go.
+ *
+ * Two hundred was the number for no reason anybody wrote down, and against a
+ * real backlog it read as the size of the queue rather than the size of the
+ * page. A thousand is measured: a draft row serialises to roughly 300 bytes,
+ * so this is about 300KB of payload on an admin page behind a login, against
+ * 60KB at two hundred and 1.5MB at five thousand. The table pages at
+ * twenty-five whatever this is, so the DOM does not grow with it.
+ *
+ * Whatever it is, it is a slice, and `DraftsTable` says so on screen
+ * whenever `total` is larger. The thing that approves a queue of thousands
+ * is the background run above the table, not a bigger selection.
+ */
+export const DRAFTS_ON_SCREEN = 1000;
+
+/**
  * The drafts a person can approve from the queue, and how many there are.
  *
  * `total` counts every one of them, not the length of the slice being shown.
