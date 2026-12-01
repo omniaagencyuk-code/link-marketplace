@@ -15,6 +15,7 @@ import {
   runRepeatSweep,
   unblockSender,
 } from '@/lib/services/repeat-offers';
+import { planCheapestSweep } from '@/lib/services/cheapest-offers';
 import { getAdminScopedClient } from '@/lib/supabase/server';
 import { extractedListingSchema, type ExtractedListing } from '@/lib/sourcing/schema';
 
@@ -520,6 +521,52 @@ export async function tidyRepeatOffersAction() {
   revalidatePath('/admin/sourcing/duplicates');
   revalidatePath('/admin/websites');
   return { ok: true as const, ...outcome };
+}
+
+/**
+ * What taking the cheapest everywhere would do, touching nothing.
+ *
+ * Shown before the button is pressed and quoted in the confirm, because
+ * none of these numbers can be read off the page. A card saying "7 offers"
+ * does not say whether approving the cheapest would change who we buy from,
+ * and that is the part of this with a cost attached.
+ */
+export async function cheapestSweepPlanAction() {
+  await requireAdminSession();
+  try {
+    return { ok: true as const, plan: await planCheapestSweep() };
+  } catch (error) {
+    return {
+      ok: false as const,
+      error: error instanceof Error ? error.message : 'Could not work out what the cheapest is.',
+    };
+  }
+}
+
+/**
+ * Start a background run that approves the cheapest offer on every contested
+ * domain.
+ *
+ * A policy decision, taken deliberately by the person whose money it is: the
+ * duplicates queue holds a choice a human is meant to make, and at 2,898
+ * domains the realistic alternative to a sweep was the queue never being
+ * worked. What it costs is that the cheapest offer is often a reseller
+ * rather than the site's owner, so this re-points supply at whoever quoted
+ * lowest. `src/lib/sourcing/cheapest.ts` is the rule and says the same thing
+ * at more length, along with the four cases it still refuses.
+ *
+ * A run rather than a request, for the reason `startApproveAllAction` is one:
+ * each approval is around ten sequential round trips, and three thousand of
+ * them is not something a browser can hold open.
+ */
+export async function startCheapestRunAction() {
+  const by = await reviewer();
+
+  const outcome = await startApprovalRun(by ?? 'an admin', { mode: 'cheapest' });
+
+  revalidatePath('/admin/sourcing');
+  revalidatePath('/admin/sourcing/duplicates');
+  return outcome;
 }
 
 /**

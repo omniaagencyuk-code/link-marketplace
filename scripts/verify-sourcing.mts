@@ -34,6 +34,7 @@ import {
   waitingForReview,
   DRAFTS_ON_SCREEN,
 } from '../src/lib/sourcing/queue';
+import { pickCheapest, planCheapest } from '../src/lib/sourcing/cheapest';
 import {
   MAX_IMAGES,
   MAX_PDF_BYTES,
@@ -1287,6 +1288,265 @@ console.log('\n--- the queue that appeared to refill forever ---');
   // A limit of zero shows nothing and still counts honestly, which is the
   // combination a header reading "0 drafts" over a full queue came from.
   is('a zero page still knows what is behind it', waitingForReview(all, contested, 0).total, 50);
+}
+
+console.log('\n--- taking the cheapest on a contested domain ---');
+{
+  /*
+    A policy decision, taken deliberately: at 2,898 contested domains the
+    realistic alternative to "take the cheapest" was the queue never being
+    worked. What is asserted here is not whether that is the right call - it
+    is the owner's - but the four cases where "cheapest" is not a price we
+    could honour, because those are the ones that write a cost we never
+    agreed and nothing on screen would say so.
+  */
+  const rates = new Map([['USD', 1], ['EUR', 1.1], ['GBP', 1.25]]);
+  const offer = (
+    draftId: string,
+    fromAddress: string,
+    cost: number | null,
+    currency: string | null,
+    status = 'pending',
+  ) => ({ draftId, domain: 'example.com', fromAddress, cost, currency, sentAt: null, status });
+
+  const rank = (...offers: ReturnType<typeof offer>[]) => rankOffers(offers, rates);
+  const verdictFor = (...offers: ReturnType<typeof offer>[]) =>
+    pickCheapest('example.com', rank(...offers));
+
+  // The ordinary case: two different sellers, the lower one wins.
+  const plain = verdictFor(
+    offer('a', 'info@reseller.io', 90, 'USD'),
+    offer('b', 'hello@publisher.com', 120, 'USD'),
+  );
+  is('the cheaper of two sellers is taken', plain.verdict === 'approve' ? plain.draftId : null, 'a');
+
+  // Converted, not compared as typed. 80 EUR is 88 USD, so it still wins.
+  const converted = verdictFor(
+    offer('a', 'info@reseller.io', 80, 'EUR'),
+    offer('b', 'hello@publisher.com', 95, 'USD'),
+  );
+  is('prices are compared converted', converted.verdict === 'approve' ? converted.draftId : null, 'a');
+  // And the other way, where the smaller number is the dearer offer: 90 GBP
+  // is 112.50 USD, so the figure that reads lower loses.
+  const dearer = verdictFor(
+    offer('a', 'info@reseller.io', 90, 'GBP'),
+    offer('b', 'hello@publisher.com', 100, 'USD'),
+  );
+  is('a smaller number is not a cheaper price', dearer.verdict === 'approve' ? dearer.draftId : null, 'b');
+
+  /*
+    No price is not a cheap price. The one the request named explicitly, and
+    the one most likely to be got wrong, because null sorts cheaply in most
+    languages if nobody stops it.
+  */
+  const priceless = verdictFor(
+    offer('a', 'quiet@reseller.io', null, null),
+    offer('b', 'hello@publisher.com', 120, 'USD'),
+  );
+  is('an offer with no price cannot win', priceless.verdict === 'approve' ? priceless.draftId : null, 'b');
+
+  const allPriceless = verdictFor(
+    offer('a', 'quiet@reseller.io', null, null),
+    offer('b', 'alsoquiet@publisher.com', null, null),
+  );
+  is('and a domain of them is left alone', allPriceless.verdict, 'skip');
+  is(
+    'for the reason that says so',
+    allPriceless.verdict === 'skip' ? allPriceless.reason : null,
+    'nothing-comparable',
+  );
+
+  // A currency we hold no rate for cannot be compared, so it cannot be cheapest.
+  const unconvertible = verdictFor(
+    offer('a', 'info@reseller.io', 5, 'XYZ'),
+    offer('b', 'hello@publisher.com', 120, 'USD'),
+  );
+  is(
+    'an unconvertible figure is not the cheapest',
+    unconvertible.verdict === 'approve' ? unconvertible.draftId : null,
+    'b',
+  );
+
+  /*
+    What we already pay is one of the prices being compared. Approving a
+    dearer draft over a cheaper approved one is the exact opposite of what
+    the sweep is for, and it is what happens if only pending rows are looked
+    at.
+  */
+  const alreadyBest = verdictFor(
+    offer('a', 'info@reseller.io', 150, 'USD'),
+    offer('b', 'hello@publisher.com', 95, 'USD', 'approved'),
+  );
+  is('a dearer draft does not replace a cheaper listing', alreadyBest.verdict, 'skip');
+  is(
+    'because what we already pay is the cheapest',
+    alreadyBest.verdict === 'skip' ? alreadyBest.reason : null,
+    'already-cheapest',
+  );
+
+  // Equal is not cheaper: nothing to gain, so nothing is touched.
+  const tie = verdictFor(
+    offer('a', 'info@reseller.io', 95, 'USD'),
+    offer('b', 'hello@publisher.com', 95, 'USD', 'approved'),
+  );
+  is('matching the approved price changes nothing', tie.verdict, 'skip');
+
+  // But a genuine saving against an approved offer does go through - this is
+  // the supplier switch the decision was about, and it has to work.
+  const undercut = verdictFor(
+    offer('a', 'info@reseller.io', 60, 'USD'),
+    offer('b', 'hello@publisher.com', 95, 'USD', 'approved'),
+  );
+  is('a real saving switches supplier', undercut.verdict === 'approve' ? undercut.draftId : null, 'a');
+
+  /*
+    The floor. Five sellers at 90 and one at 4 is a ten-post package read as
+    one placement, not the bargain of the year - and the number it writes
+    becomes what we think the placement costs.
+  */
+  const misread = verdictFor(
+    offer('a', 'typo@reseller.io', 4, 'USD'),
+    offer('b', 'hello@publisher.com', 90, 'USD'),
+  );
+  is('a figure under a tenth of the next is refused', misread.verdict, 'skip');
+  is(
+    'as a misreading rather than a discount',
+    misread.verdict === 'skip' ? misread.reason : null,
+    'suspiciously-low',
+  );
+
+  // Just above the floor is a steep discount, and those are real.
+  const steep = verdictFor(
+    offer('a', 'keen@reseller.io', 10, 'USD'),
+    offer('b', 'hello@publisher.com', 90, 'USD'),
+  );
+  is('a ninefold difference still goes through', steep.verdict === 'approve' ? steep.draftId : null, 'a');
+
+  // One offer on its own makes no claim to be cheaper than anything, so the
+  // floor has nothing to measure against and must not invent one.
+  const alone = verdictFor(offer('a', 'info@reseller.io', 3, 'USD'));
+  is('a lone offer is not measured against a floor', alone.verdict === 'approve' ? alone.draftId : null, 'a');
+
+  /*
+    A rejected draft is one somebody read and said no to. Approving it
+    without being read is worse than approving an unread one, and it is the
+    case `rankOffers`' own `cheapest` flag walks straight into - that flag
+    marks the cheapest row of any status.
+  */
+  const rejected = verdictFor(
+    offer('a', 'nope@reseller.io', 50, 'USD', 'rejected'),
+    offer('b', 'hello@publisher.com', 90, 'USD'),
+  );
+  is('a rejected offer cannot win', rejected.verdict === 'approve' ? rejected.draftId : null, 'b');
+
+  /*
+    Nor is a rejected figure the yardstick the floor measures against. A
+    quote of 1,000 somebody threw out would otherwise make an ordinary 90
+    look like a tenth of the going rate and hold it back for ever.
+  */
+  const rejectedHigh = verdictFor(
+    offer('a', 'hello@publisher.com', 90, 'USD'),
+    offer('b', 'dreaming@reseller.io', 1000, 'USD', 'rejected'),
+  );
+  is(
+    'and does not make an ordinary price look misread',
+    rejectedHigh.verdict === 'approve' ? rejectedHigh.draftId : null,
+    'a',
+  );
+
+  console.log('\n  what a sweep would report before running');
+  {
+    const verdicts = [
+      pickCheapest('a.com', rank(offer('1', 'x@r.io', 90, 'USD'), offer('2', 'y@p.com', 120, 'USD'))),
+      pickCheapest('b.com', rank(offer('3', 'x@r.io', 60, 'USD'), offer('4', 'y@p.com', 95, 'USD', 'approved'))),
+      pickCheapest('c.com', rank(offer('5', 'x@r.io', null, null))),
+      pickCheapest('d.com', rank(offer('6', 'x@r.io', 4, 'USD'), offer('7', 'y@p.com', 90, 'USD'))),
+    ];
+    const plan = planCheapest(verdicts, new Set(['b.com']));
+
+    is('two domains would be approved', plan.approve, 2);
+    is('one of them changes who we buy from', plan.switches, 1);
+    is('one had nothing to compare', plan.skipped['nothing-comparable'], 1);
+    is('and one looked misread', plan.skipped['suspiciously-low'], 1);
+    is('nothing was counted twice', plan.approve + plan.skipped['nothing-comparable']
+      + plan.skipped['already-cheapest'] + plan.skipped['suspiciously-low'], verdicts.length);
+  }
+}
+
+console.log('\n--- a mode the database would refuse ---');
+{
+  /*
+    `draft_approval_runs.mode` has a check constraint, so a mode that exists
+    in TypeScript and not in SQL is an insert that fails the moment somebody
+    presses the button - and nothing before that says so. The type checker
+    cannot see the constraint and the constraint cannot see the type, so the
+    two are compared here.
+
+    Read from the newest migration that sets the constraint, not from a list
+    written down twice: a list is the thing that goes stale.
+  */
+  const readFile = (at: string) => fs.readFileSync(path.join(process.cwd(), at), 'utf8');
+
+  const source = readFile('src/lib/services/draft-approval-run.ts');
+  const union = /export type ApprovalMode =([^;]+);/.exec(source)?.[1] ?? '';
+  const modes = [...union.matchAll(/'([a-z-]+)'/g)].map((match) => match[1]).sort();
+
+  isTrue('the run has more than one mode to get wrong', modes.length > 1);
+
+  const migrations = fs
+    .readdirSync(path.join(process.cwd(), 'supabase/migrations'))
+    .filter((name) => name.endsWith('.sql') && !name.endsWith('.paste.sql'))
+    .sort();
+
+  const constraining = migrations.filter((name) =>
+    readFile(`supabase/migrations/${name}`).includes('draft_approval_runs_mode_known'),
+  );
+  isTrue('a migration constrains the mode', constraining.length > 0);
+
+  const newest = constraining[constraining.length - 1] as string;
+  const sql = readFile(`supabase/migrations/${newest}`);
+  const checked = [...(/check \(mode in \(([^)]+)\)\)/.exec(sql)?.[1] ?? '').matchAll(/'([a-z-]+)'/g)]
+    .map((match) => match[1])
+    .sort();
+
+  is(
+    `every mode the code can write is allowed by ${newest}`,
+    modes.filter((mode) => !checked.includes(mode)).join(',') || 'none missing',
+    'none missing',
+  );
+
+  /*
+    And the other way, which is the half that catches a mode quietly dropped
+    from the code while the database still allows it - harmless, but it means
+    the constraint has stopped describing anything.
+  */
+  is(
+    'and the constraint allows nothing the code cannot write',
+    checked.filter((mode) => !modes.includes(mode)).join(',') || 'none spare',
+    'none spare',
+  );
+
+  // The migration has to survive being run twice, like every other one.
+  isTrue('it drops the constraint by name before adding it', /drop constraint if exists\s+draft_approval_runs_mode_known/.test(sql));
+
+  /*
+    And the gate on the way in has to know about every mode too.
+
+    `startApprovalRun` validates its argument and falls back to the
+    strictest mode, which is the right direction to fail - but a mode
+    missing from that check is silently downgraded, so pressing "take the
+    cheapest" would start a confident run over a different queue and report
+    success. Nothing about that looks wrong until the wrong drafts are
+    approved.
+  */
+  const gate = /const mode: ApprovalMode =([\s\S]*?);/.exec(source)?.[1] ?? '';
+  isTrue('the mode is validated rather than trusted', gate.includes('options.mode'));
+  is(
+    'and every mode survives that validation',
+    modes.filter((mode) => mode !== 'confident' && !gate.includes(`'${mode}'`)).join(',') ||
+      'none downgraded',
+    'none downgraded',
+  );
 }
 
 console.log('\n--- the queue page is paged, and says so ---');
