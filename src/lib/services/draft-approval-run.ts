@@ -2,6 +2,7 @@ import { getAdminScopedClient } from '@/lib/supabase/server';
 import { isSupabaseEnabled } from '@/lib/supabase/config';
 import { extractedListingSchema } from '@/lib/sourcing/schema';
 import { applyGeneralPriceToNiches, approveDraft } from './draft-approval';
+import { nextCheapestBatch, planCheapestSweep } from './cheapest-offers';
 
 /**
  * Approving the whole queue, a slice at a time.
@@ -37,7 +38,22 @@ const STALE_CLAIM_SECONDS = 600;
 
 const DEFAULT_BUDGET_MS = 240_000;
 
-export type ApprovalMode = 'confident' | 'priced';
+export type ApprovalMode = 'confident' | 'priced' | 'cheapest';
+
+/**
+ * How many contested winners are decided in one tick.
+ *
+ * `cheapest` mode cannot ask Postgres for its next batch the way the other
+ * two do: comparing prices means converting them, and the rates live in
+ * TypeScript. So it reads the whole contested queue, ranks it and picks -
+ * which is a real read, and doing it once per chunk of 25 would spend most
+ * of a tick re-reading the same three thousand drafts. Decided once per
+ * tick instead, then worked through in chunks.
+ *
+ * A tick that fills this cap has more to do and says so by not finishing;
+ * one that comes back short has reached the end of the queue.
+ */
+const CHEAPEST_PER_TICK = 400;
 
 export interface ApprovalRun {
   id: string;
@@ -98,6 +114,15 @@ function mapRun(row: Row): ApprovalRun {
 /** How many drafts an approve-all would touch right now, under one mode. */
 export async function eligibleCount(mode: ApprovalMode = 'confident'): Promise<number> {
   if (!isSupabaseEnabled()) return 0;
+
+  /*
+    The contested queue is not something the RPC can count. It would have to
+    convert prices to know which offer wins, and a draft only counts when it
+    is the winner on its domain - so the count comes from the same decision
+    the run itself makes.
+  */
+  if (mode === 'cheapest') return (await planCheapestSweep()).approve;
+
   const { data } = await getAdminScopedClient().rpc('draft_approval_eligible_count', {
     p_relaxed: mode === 'priced',
   });
@@ -129,7 +154,13 @@ export async function startApprovalRun(
   by: string,
   options: { mode?: ApprovalMode; spreadNiches?: boolean } = {},
 ): Promise<{ ok: true; runId: string; total: number } | { ok: false; error: string }> {
-  const mode: ApprovalMode = options.mode === 'priced' ? 'priced' : 'confident';
+  /*
+    Read from the argument rather than trusted wholesale: anything that is
+    not one of the two wider modes falls back to the strictest, so a
+    malformed or stale call approves less than asked rather than more.
+  */
+  const mode: ApprovalMode =
+    options.mode === 'priced' || options.mode === 'cheapest' ? options.mode : 'confident';
 
   /*
     Spreading only means something under the priced rule.
@@ -230,25 +261,73 @@ export async function advanceApprovalRun(budgetMs = DEFAULT_BUDGET_MS): Promise<
   let firstError = (row.first_error as string | null) ?? null;
   const failedIds = new Set<string>(((row.failed_ids as string[] | null) ?? []).map(String));
   const by = String(row.started_by ?? 'an admin');
-  const relaxed = (row.mode as string) === 'priced';
+  const mode = (row.mode as string) === 'priced' || (row.mode as string) === 'cheapest'
+    ? (row.mode as ApprovalMode)
+    : 'confident';
+  const relaxed = mode === 'priced';
   const spreadNiches = Boolean(row.spread_niches);
 
   let emptied = false;
 
+  /*
+    `cheapest` decides its own batch, once per tick. `picks` is that decision
+    and `taken` is how far through it this tick has got; both stay null and
+    zero in the other two modes, which ask Postgres for each chunk as before.
+  */
+  let picks: { draftId: string; domain: string }[] | null = null;
+  let taken = 0;
+
   try {
     while (Date.now() < deadline) {
-      const { data: batch, error } = await supabase.rpc('draft_approval_batch', {
-        p_limit: CHUNK,
-        p_exclude: [...failedIds],
-        p_relaxed: relaxed,
-      });
+      let drafts: Row[];
 
-      if (error) throw new Error(error.message);
+      if (mode === 'cheapest') {
+        picks ??= await nextCheapestBatch(CHEAPEST_PER_TICK, [...failedIds]);
+        const planned = picks;
 
-      const drafts = (batch ?? []) as Row[];
-      if (drafts.length === 0) {
-        emptied = true;
-        break;
+        const chunk = planned.slice(taken, taken + CHUNK);
+        taken += chunk.length;
+
+        if (chunk.length === 0) {
+          /*
+            Through this tick's plan. A plan short of the cap is the end of
+            the queue; a full one means there is more and the next tick picks
+            it up, so the run is left running rather than declared finished.
+          */
+          emptied = planned.length < CHEAPEST_PER_TICK;
+          break;
+        }
+
+        const { data: rows, error: readError } = await supabase
+          .from('listing_drafts')
+          .select('id, domain, email_id, matched_website_id, proposed')
+          .in('id', chunk.map((pick) => pick.draftId))
+          // Still pending, checked now rather than when the plan was made:
+          // another approval or a tidy sweep may have settled the domain in
+          // between, and approving a draft twice is not something to find out
+          // from the listing afterwards.
+          .eq('status', 'pending');
+
+        if (readError) throw new Error(readError.message);
+
+        drafts = (rows ?? []) as Row[];
+        // Every one of them settled since the plan was made. Not the end of
+        // the queue - move on to the next chunk of it.
+        if (drafts.length === 0) continue;
+      } else {
+        const { data: batch, error } = await supabase.rpc('draft_approval_batch', {
+          p_limit: CHUNK,
+          p_exclude: [...failedIds],
+          p_relaxed: relaxed,
+        });
+
+        if (error) throw new Error(error.message);
+
+        drafts = (batch ?? []) as Row[];
+        if (drafts.length === 0) {
+          emptied = true;
+          break;
+        }
       }
 
       for (const draft of drafts) {

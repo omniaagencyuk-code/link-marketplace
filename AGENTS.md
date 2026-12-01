@@ -530,6 +530,63 @@ only bite once.
   shows a signing secret once - so the last verified delivery is reported
   beside it as the only proof there is.
 
+## Taking the cheapest on a contested domain
+
+The duplicates queue holds a decision a person makes: a publisher answers, a
+reseller who carries them answers, two prices arrive and somebody chooses.
+`repeat-offers.ts` settles the part that is not a decision and deliberately
+leaves two different sellers alone, because choosing between them is what the
+page is for.
+
+`src/lib/sourcing/cheapest.ts` chooses between them anyway, on one rule: take
+the cheapest. **It is a policy decision, not a correctness one**, taken by the
+person whose money it is, because at 2,898 contested domains the realistic
+alternative was not a careful human choice on each - it was the queue never
+being worked. What it costs is that the cheapest offer is often a reseller
+rather than the site's owner, so running it re-points supply at whoever quoted
+lowest. `offersNote` already says so on every card and is still true.
+
+So it is the **second** exception to "nothing reaches a listing without a human
+pressing Approve", and the first that is a judgement rather than an
+arithmetic certainty. A third needs a better reason than either.
+
+The four cases it still refuses are not second-guessing the policy. Each is a
+case where "cheapest" is not a price we could honour:
+
+- **No price is not a cheap price**, and a domain where nothing waiting
+  carries a convertible figure is left whole. Null sorts cheaply in most
+  languages unless somebody stops it.
+- **An unconvertible figure is not cheaper than anything.** `rankOffers`
+  already sorts those last, for the reason the margin report does.
+- **What we already pay is one of the prices being compared.** If the
+  approved offer is at or below everything waiting, approving would raise the
+  cost, so there is nothing to do. Reading only the pending rows is how a
+  sweep ends up paying more.
+- **A tenth is a misreading, not a bargain.** The same `UNDERCUT_FLOOR`
+  `repeat-offers.ts` applies, measured against the other *live* prices on the
+  domain - a rejected quote is not the yardstick, or one dreamer at 1,000
+  holds back every ordinary 90 behind it.
+
+A rejected draft can never win. `rankOffers`' own `cheapest` flag marks the
+cheapest row of **any** status, so following it would approve a quote a person
+has already read and said no to - worse than approving an unread one.
+
+It runs as a third mode of the existing background run (`cheapest`, beside
+`confident` and `priced`), because each approval is around ten sequential
+round trips and three thousand of them is twenty minutes. Which draft wins is
+decided in TypeScript and never in SQL: comparing prices means converting
+them, the rates are in `fxService`, and a `cheapest` written in SQL would be a
+second copy of this rule. So the mode cannot ask Postgres for its next batch
+the way the other two do - it decides once a tick and works through that,
+re-deciding next tick rather than storing a plan that stops being one.
+
+`draft_approval_runs.mode` is a check constraint, so a mode in TypeScript and
+not in SQL is an insert that fails the moment somebody presses the button.
+`verify:sourcing` compares the two and fails when they disagree - in both
+directions, and including the validation in `startApprovalRun`, because a mode
+missing from *that* is silently downgraded and starts a confident run over a
+different queue while reporting success.
+
 ## Getting into the product
 
 Sign-in and sign-up post to `/api/auth/sign-in` and `/api/auth/sign-up`. They
