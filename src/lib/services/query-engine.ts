@@ -55,6 +55,57 @@ export function toListItem(website: Website): WebsiteListItem {
   };
 }
 
+/**
+ * The placement that got a listing past a price filter, when it is not the
+ * one the row is showing.
+ *
+ * The filter and the price column answer two different questions, and until
+ * now nothing on screen said so. The filter asks whether a listing sells
+ * *anything* inside the budget; the price column shows the headline
+ * placement, which is guest post first whatever the filter says. So a site
+ * whose guest post is 229 and whose niche edit is 150 came back under a 200
+ * cap - correctly, it has something in budget - and then printed 229 beside
+ * it, which reads as a broken filter.
+ *
+ * Deliberately not fixed by changing which placement leads, or by dropping
+ * the listing. Leading with the cheaper one would change what `Add` adds and
+ * what `price-asc` sorts by; dropping it would hide a site somebody can
+ * afford to buy from because the product they did not ask about is dearer.
+ * The row is right to be there and the headline is right to be the headline
+ * - what was missing is the sentence explaining the gap.
+ *
+ * Null when there is nothing to explain: no price filter, or a headline
+ * already inside it. The caller renders nothing in that case rather than a
+ * second price nobody asked about.
+ */
+export function matchedBelowHeadline(
+  item: WebsiteListItem,
+  query: WebsiteQuery,
+): { type: LinkTypeSlug; priceMinor: number } | null {
+  if (!query.price) return null;
+  if (withinRange(item.headlinePriceMinor, query.price)) return null;
+
+  /*
+    The same predicate `matchesQuery` filters on, so the explanation cannot
+    name a placement the filter would not have accepted - available, of a
+    type the customer asked for, and inside the window.
+  */
+  const eligible = item.services.filter(
+    (service) =>
+      service.available &&
+      (!query.linkTypes?.length || query.linkTypes.includes(service.type)) &&
+      withinRange(service.priceMinor, query.price),
+  );
+
+  if (eligible.length === 0) return null;
+
+  const cheapest = eligible.reduce((low, service) =>
+    service.priceMinor < low.priceMinor ? service : low,
+  );
+
+  return { type: cheapest.type, priceMinor: cheapest.priceMinor };
+}
+
 /** The keyword count, or the value that sorts an unmeasured listing last. */
 function keywordsFor(item: WebsiteListItem, whenUnknown: number): number {
   return typeof item.metrics.organicKeywords === 'number'
