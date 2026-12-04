@@ -14,9 +14,10 @@ import { FlowMetrics, TopicChips } from './majestic-badges';
 import { countryName } from '@/lib/data/countries';
 import { Flag } from '@/components/shared/flag';
 import { formatCompactNumber, formatPrice, formatTurnaround } from '@/lib/utils/format';
+import { MatchedNote } from './matched-note';
 import { linkTypeLabels } from '@/lib/utils/labels';
 import { cn } from '@/lib/utils/cn';
-import type { WebsiteListItem } from '@/lib/types';
+import type { WebsiteListItem , WebsiteQuery } from '@/lib/types';
 
 /**
  * Compact stacked card used on mobile and in the grid view.
@@ -27,10 +28,16 @@ import type { WebsiteListItem } from '@/lib/types';
  */
 export function WebsiteCard({
   website,
+  query,
   expanded = false,
   onToggleExpand,
 }: {
   website: WebsiteListItem;
+  /**
+   * What was asked for, so the price can explain itself. See `MatchedNote`.
+   * Omitted where the card is not showing a filtered result.
+   */
+  query?: WebsiteQuery;
   expanded?: boolean;
   onToggleExpand?: () => void;
 }) {
@@ -180,6 +187,7 @@ export function WebsiteCard({
           {lead ? (
             <span className="ml-1.5 text-[11px] text-muted">{linkTypeLabels[lead.type]}</span>
           ) : null}
+          <MatchedNote website={website} query={query} className="mt-0.5 block" />
         </div>
         <div className="flex items-center gap-2">
           <Button asChild size="sm" variant="outline">

@@ -18,6 +18,7 @@ import {
   useMarketplaceFilters,
   type MarketplaceFilters,
 } from "@/lib/hooks/use-marketplace-filters";
+import { toWebsiteQuery } from "@/lib/marketplace/filters";
 import type {
   CountryCode,
   LanguageCode,
@@ -208,6 +209,12 @@ export function MarketplaceView({
               {view === "table" ? (
                 <WebsiteTable
                   websites={result.items}
+                  /*
+                    So the price column can say why a row above the cap is
+                    here. Read for nothing else - the listings and their
+                    order come from the search, not from this.
+                  */
+                  query={toWebsiteQuery(filters, sort, result.page, result.pageSize)}
                   selected={selected}
                   sort={sort}
                   onSort={setSort}

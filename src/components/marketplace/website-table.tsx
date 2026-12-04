@@ -23,7 +23,8 @@ import {
 } from '@/lib/utils/format';
 import { cn } from '@/lib/utils/cn';
 import { flipSort, sortDirection } from '@/lib/types/query';
-import type { SortKey, WebsiteListItem } from '@/lib/types';
+import { MatchedNote } from './matched-note';
+import type { SortKey, WebsiteListItem, WebsiteQuery } from '@/lib/types';
 
 interface SortableColumn {
   key: SortKey;
@@ -73,6 +74,7 @@ export function WebsiteTable({
   onSort,
   expandedId,
   onToggleExpand,
+  query,
 }: {
   websites: WebsiteListItem[];
   selected: string[];
@@ -83,6 +85,14 @@ export function WebsiteTable({
   /** The one row showing its snippet, or null. */
   expandedId: string | null;
   onToggleExpand: (id: string) => void;
+  /**
+   * What was asked for, so the price column can explain itself.
+   *
+   * Only the price window and the link types are read, and only to say why
+   * a row priced above the cap is in the list at all. Nothing here changes
+   * which listings are shown or in what order - see `matchedBelowHeadline`.
+   */
+  query: WebsiteQuery;
 }) {
   const allSelected = websites.length > 0 && websites.every((site) => selected.includes(site.id));
   const someSelected = !allSelected && websites.some((site) => selected.includes(site.id));
@@ -348,6 +358,7 @@ export function WebsiteTable({
                   </Td>
                   <Td className="tabular text-right text-[14px] font-semibold text-ink">
                     {formatPrice(website.headlinePriceMinor)}
+                    <MatchedNote website={website} query={query} className="mt-0.5 block" />
                   </Td>
                   <Td>
                     <div className="flex items-center justify-end gap-1.5 pl-3">

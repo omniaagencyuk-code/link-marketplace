@@ -31,7 +31,7 @@ import { countryFromDomain } from '../src/lib/data/cctld';
 import { countries } from '../src/lib/data/countries';
 import { candidatesPerSide, rankRelated } from '../src/lib/websites/related';
 import { audienceBreakdown, shareFor, NAMED_COUNTRIES } from '../src/lib/websites/audience';
-import { runQuery, sortItems } from '../src/lib/services/query-engine';
+import { matchedBelowHeadline, runQuery, sortItems, toListItem } from '../src/lib/services/query-engine';
 import { flipSort, sortDirection } from '../src/lib/types/query';
 import { sortOptions } from '../src/lib/utils/labels';
 import { audiencePatch } from '../src/lib/services/refresh-service';
@@ -120,6 +120,94 @@ console.log('\n--- priced for it ---');
 
   const flat = site({ accepted: ['gambling'] });
   is('a publisher with no premium keeps their rate', pricedForTopic(flat, 'gambling' as never).lowestPriceMinor, 20000);
+}
+
+console.log('\n--- why a listing above the cap is still on the page ---');
+{
+  /*
+    The bug this answers: a 200 cap returned a site showing 229.
+
+    Not wrong to return it - its niche edit is 150 and that is inside the
+    budget - but the price column shows the headline placement, which is
+    guest post first whatever was filtered for. Two different questions, one
+    of them answered silently, and the whole thing reads as a filter that
+    does not work.
+
+    What is asserted here is the sentence that explains it, and above all
+    when it must NOT appear: a note offering a price the filter would have
+    refused is worse than no note at all.
+  */
+  const mixed = site({
+    services: [
+      { id: 's1', type: 'guest-post', priceMinor: 22900, available: true },
+      { id: 's2', type: 'niche-edit', priceMinor: 15000, available: true },
+    ],
+  });
+  const item = toListItem(mixed as never);
+  const capped = { price: { max: 20000 } } as never;
+
+  is('the headline is still the guest post', item.headlinePriceMinor, 22900);
+
+  const note = matchedBelowHeadline(item, capped);
+  is('the note names the placement that matched', note?.type, 'niche-edit');
+  is('and its price', note?.priceMinor, 15000);
+
+  // Nothing to explain when nothing was asked.
+  is('no price filter, no note', matchedBelowHeadline(item, {} as never), null);
+
+  // Nothing to explain when the headline already fits.
+  const affordable = toListItem(
+    site({ services: [{ id: 's1', type: 'guest-post', priceMinor: 9000, available: true }] }) as never,
+  );
+  is('a headline inside the cap says nothing', matchedBelowHeadline(affordable, capped), null);
+
+  /*
+    The note must use the predicate the filter used, or it will offer a
+    placement the filter would have refused.
+  */
+  const paused = toListItem(
+    site({
+      services: [
+        { id: 's1', type: 'guest-post', priceMinor: 22900, available: true },
+        { id: 's2', type: 'niche-edit', priceMinor: 15000, available: false },
+      ],
+    }) as never,
+  );
+  is('a paused placement is not offered as the cheaper one', matchedBelowHeadline(paused, capped), null);
+
+  // A link-type filter narrows what may be named, the same way it narrows
+  // what matched - otherwise the note answers a question nobody asked.
+  const typed = { price: { max: 20000 }, linkTypes: ['guest-post'] } as never;
+  is('a type the customer excluded is not named', matchedBelowHeadline(item, typed), null);
+  is(
+    'and one they asked for is',
+    matchedBelowHeadline(item, { price: { max: 20000 }, linkTypes: ['niche-edit'] } as never)?.type,
+    'niche-edit',
+  );
+
+  // A floor is a window too, and it has the same trap in the other direction.
+  const floored = { price: { min: 18000 } } as never;
+  const cheapLead = toListItem(
+    site({
+      services: [
+        { id: 's1', type: 'guest-post', priceMinor: 9000, available: true },
+        { id: 's2', type: 'niche-edit', priceMinor: 19000, available: true },
+      ],
+    }) as never,
+  );
+  is('a minimum explains itself too', matchedBelowHeadline(cheapLead, floored)?.priceMinor, 19000);
+
+  // The cheapest of several, not merely the first one that fits.
+  const three = toListItem(
+    site({
+      services: [
+        { id: 's1', type: 'guest-post', priceMinor: 22900, available: true },
+        { id: 's2', type: 'niche-edit', priceMinor: 18000, available: true },
+        { id: 's3', type: 'digital-pr', priceMinor: 12000, available: true },
+      ],
+    }) as never,
+  );
+  is('the cheapest match is the one named', matchedBelowHeadline(three, capped)?.priceMinor, 12000);
 }
 
 console.log('\n--- the cheapest across placements ---');
