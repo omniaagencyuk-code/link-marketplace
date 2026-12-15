@@ -811,7 +811,7 @@ export async function runRefresh(options: RunOptions = {}): Promise<RunOutcome> 
       */
       const { data: countryRows } = await supabase
         .from('websites')
-        .select('id, country_code, country_source, traffic_trend, traffic_trend_month')
+        .select('id, country_code, country_source, traffic_trend, traffic_trend_month, ahrefs_misses')
         .in(
           'id',
           slice.map((entry) => entry.id),
@@ -824,9 +824,19 @@ export async function runRefresh(options: RunOptions = {}): Promise<RunOutcome> 
             country_source: CountrySource | null;
             traffic_trend: number[] | null;
             traffic_trend_month: string | null;
+            ahrefs_misses: number | null;
           }[]
         ).map((row) => [row.id, row]),
       );
+      /*
+        What each domain's miss counter already says, so a miss can add one
+        to it. Read from the rows this loop was fetching anyway rather than
+        with a round trip of its own.
+      */
+      const missesById = new Map(
+        [...rowsById.values()].map((row) => [row.id, Number(row.ahrefs_misses ?? 0)]),
+      );
+
       const countryById = new Map(
         [...rowsById.values()].map((row) => [
           row.id,
@@ -855,8 +865,27 @@ export async function runRefresh(options: RunOptions = {}): Promise<RunOutcome> 
           group.map(async (entry) => {
             const metrics = result.metrics.get(entry.domain);
             if (!metrics) {
-              // Left untouched, so it stays due and is tried again next run
-              // rather than being marked fresh with no new data.
+              /*
+                Still unstamped, so it stays due rather than being recorded as
+                fresh with no new data - but counted, so it stops coming back
+                every night for ever.
+
+                The same forty-odd domains failed on ten consecutive runs at
+                around 40 units each, about 2,000 a night, buying nothing.
+                `ahrefs_due_domains` holds a domain back for a window that
+                doubles with each consecutive miss and caps at thirty days;
+                0102 has the table and the reasoning. All that happens here is
+                the counting, and `last_ahrefs_refresh_at` is deliberately not
+                among the columns written - the day we last got data is a
+                different fact from the day we last asked.
+              */
+              await supabase
+                .from('websites')
+                .update({
+                  ahrefs_misses: (missesById.get(entry.id) ?? 0) + 1,
+                  ahrefs_last_miss_at: now,
+                })
+                .eq('id', entry.id);
               return false;
             }
 
@@ -886,6 +915,14 @@ export async function runRefresh(options: RunOptions = {}): Promise<RunOutcome> 
                   ? {}
                   : { organic_keywords: metrics.organicKeywords }),
                 last_ahrefs_refresh_at: now,
+                /*
+                  One success clears the backoff outright rather than easing
+                  it. A domain that answered is not a domain that is nearly
+                  working, and leaving a residue would hold back a site that
+                  had just been indexed.
+                */
+                ahrefs_misses: 0,
+                ahrefs_last_miss_at: null,
                 ...audiencePatch(metrics, countryById.get(entry.id)),
                 ...trendPatch(rowsById.get(entry.id), metrics.organicTraffic, takenAt),
               })
