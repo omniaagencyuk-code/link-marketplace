@@ -716,6 +716,13 @@ export async function runRefresh(options: RunOptions = {}): Promise<RunOutcome> 
 
     let refreshed = 0;
     let failed = 0;
+    /** Ahrefs returned nothing. These are what 0102 backs off. */
+    let noData = 0;
+    /** Ahrefs answered and the row would not take it. These cost units for nothing. */
+    let writeFailed = 0;
+    /** The miss counter itself would not write, which would make 0102 inert. */
+    let counterFailed = 0;
+    let firstFailure: string | null = null;
     let batches = 0;
     let units = 0;
     let estimated = 0;
@@ -879,14 +886,17 @@ export async function runRefresh(options: RunOptions = {}): Promise<RunOutcome> 
                 among the columns written - the day we last got data is a
                 different fact from the day we last asked.
               */
-              await supabase
+              const { error: missError } = await supabase
                 .from('websites')
                 .update({
                   ahrefs_misses: (missesById.get(entry.id) ?? 0) + 1,
                   ahrefs_last_miss_at: now,
                 })
                 .eq('id', entry.id);
-              return false;
+
+              return missError
+                ? { ok: false as const, kind: 'counter' as const, why: `${entry.domain}: ${missError.message}` }
+                : { ok: false as const, kind: 'no-data' as const };
             }
 
             const { error } = await supabase
@@ -928,13 +938,42 @@ export async function runRefresh(options: RunOptions = {}): Promise<RunOutcome> 
               })
               .eq('id', entry.id);
 
-            return !error;
+            return error
+              ? { ok: false as const, kind: 'write' as const, why: `${entry.domain}: ${error.message}` }
+              : { ok: true as const };
           }),
         );
 
-        for (const wrote of outcomes) {
-          if (wrote) refreshed += 1;
-          else failed += 1;
+        /*
+          Why a domain failed, not just that it did.
+
+          `return !error` threw the reason away at the one moment it existed,
+          and that is why a count of 46 to 70 failures a night sat on the
+          screen for months saying nothing. Worse, it made two completely
+          different things look identical: a domain Ahrefs has no data for -
+          which 0102 backs off - and a domain whose row we could not write,
+          which 0102 does nothing about and which means we paid Ahrefs for a
+          reading and then dropped it.
+
+          Three counts and the first message, which is enough to tell them
+          apart from the log line without reading the database.
+        */
+        for (const outcome of outcomes) {
+          if (outcome.ok) {
+            refreshed += 1;
+            continue;
+          }
+
+          failed += 1;
+          if (outcome.kind === 'no-data') {
+            noData += 1;
+          } else if (outcome.kind === 'write') {
+            writeFailed += 1;
+            firstFailure ??= `write ${outcome.why}`;
+          } else {
+            counterFailed += 1;
+            firstFailure ??= `counter ${outcome.why}`;
+          }
         }
       }
 
@@ -954,6 +993,7 @@ export async function runRefresh(options: RunOptions = {}): Promise<RunOutcome> 
           domains_failed: failed,
           batches,
           units_spent: units,
+          error: firstFailure,
         })
         .eq('id', id);
     }
@@ -965,7 +1005,24 @@ export async function runRefresh(options: RunOptions = {}): Promise<RunOutcome> 
       redefining the denominator to whatever it got through - which is how a
       run capped at a thousand reported itself as having refreshed everything.
     */
-    const reason = `Refreshed ${refreshed} of ${totalDue} due${scope}`;
+    /*
+      The breakdown goes in the sentence, not only in a column.
+
+      `Refreshed 2007 of 2059 due` with `failed=52` beside it was true and
+      useless: it could not say whether those 52 were domains Ahrefs has
+      nothing for or domains whose row we failed to write, and those want
+      opposite fixes. Naming the split is what turns the next run into an
+      answer instead of another count.
+    */
+    const split = [
+      noData ? `${noData} no data` : null,
+      writeFailed ? `${writeFailed} would not write` : null,
+      counterFailed ? `${counterFailed} counter failed` : null,
+    ].filter(Boolean);
+    const reason =
+      `Refreshed ${refreshed} of ${totalDue} due${scope}` +
+      (split.length ? ` - ${failed} failed: ${split.join(', ')}` : '');
+
     await finishRun(id, {
       status: 'completed',
       domains_refreshed: refreshed,
@@ -973,8 +1030,15 @@ export async function runRefresh(options: RunOptions = {}): Promise<RunOutcome> 
       batches,
       units_spent: units,
       units_estimated: estimated,
+      error: firstFailure,
       reason,
     });
+
+    if (firstFailure) {
+      // In the log as well as the row, so the next run can be read without
+      // opening the database - which is what this whole episode cost.
+      console.error(`[ahrefs-refresh] first failure - ${firstFailure.slice(0, 300)}`);
+    }
 
     return {
       status: 'completed',
