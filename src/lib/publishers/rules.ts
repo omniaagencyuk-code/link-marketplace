@@ -39,7 +39,7 @@ import {
  */
 const MONEY = /^-?\d{1,9}(?:\.\d+)?k?$/;
 
-function readMoney(raw: string): { minor: number; currency?: SubmissionCurrency } | null {
+export function readMoney(raw: string): { minor: number; currency?: SubmissionCurrency } | null {
   const symbol = raw.includes('£')
     ? 'GBP'
     : raw.includes('$')

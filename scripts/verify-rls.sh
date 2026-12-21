@@ -247,6 +247,8 @@ echo "--- a tier needs a typical price ---"
 run -f "$ROOT/supabase/tests/42_a_tier_needs_a_typical_price.sql" 2>&1 | grep -v '^$'
 
 run -f "$ROOT/supabase/tests/43_a_domain_ahrefs_has_nothing_for.sql" 2>&1 | grep -v '^$'
+
+run -f "$ROOT/supabase/tests/44_a_site_may_grow_more_than_a_hundredfold.sql" 2>&1 | grep -v '^$'
 } | tee "$ASSERTIONS"
 
 # ------------------------------------------------------------- the verdict
