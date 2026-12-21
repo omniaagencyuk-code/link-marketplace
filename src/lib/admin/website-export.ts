@@ -198,6 +198,15 @@ export function websiteExportColumns(
       hides it.
     */
     { header: 'Added', value: (w) => w.createdAt },
+    /*
+      And when it became buyable, which is a different date.
+
+      Blank for every listing that went live before 0104 began recording the
+      transition. Left blank rather than filled with `Added`: the gap between
+      the two is routinely weeks, and a column of guesses in a file somebody
+      reconciles against is worse than a column of blanks.
+    */
+    { header: 'Went live', value: (w) => w.wentLiveAt ?? '' },
     { header: 'Updated', value: (w) => w.updatedAt },
   ];
 }

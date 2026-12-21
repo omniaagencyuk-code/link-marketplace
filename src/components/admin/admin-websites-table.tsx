@@ -1172,6 +1172,7 @@ export function AdminWebsitesTable({ initialSearch = '' }: { initialSearch?: str
               <Th>Turnaround</Th>
               <Th>Status</Th>
               <Th>Added</Th>
+              <Th>Went live</Th>
               <Th className="w-12 text-right">
                 <span className="sr-only">Actions</span>
               </Th>
@@ -1268,6 +1269,14 @@ export function AdminWebsitesTable({ initialSearch = '' }: { initialSearch?: str
                 */}
                 <Td className="text-[13px] whitespace-nowrap text-ink-soft">
                   {website.createdAt ? formatDate(website.createdAt) : '—'}
+                </Td>
+                {/*
+                  A dash, not the arrival date, for anything that went live
+                  before it was recorded. The two are weeks apart and only
+                  one of them is known.
+                */}
+                <Td className="text-[13px] whitespace-nowrap text-ink-soft">
+                  {website.wentLiveAt ? formatDate(website.wentLiveAt) : '—'}
                 </Td>
                 <Td className="text-right">
                   <Dropdown

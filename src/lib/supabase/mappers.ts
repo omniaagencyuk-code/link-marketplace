@@ -104,6 +104,7 @@ export interface WebsiteRow {
   guidelines: string[] | null;
   example_placements: { title: string; path: string; publishedAt: string }[] | null;
   created_at: string;
+  went_live_at?: string | null;
   updated_at: string;
   /** Joined in by the select. */
   services?: ServiceRow[] | null;
@@ -398,6 +399,7 @@ export function mapWebsite(row: WebsiteRow): Website {
     rating: toNumber(row.rating),
     completedOrders: toNumber(row.completed_orders),
     createdAt: row.created_at,
+    wentLiveAt: row.went_live_at ?? null,
     updatedAt: row.updated_at,
   };
 }
