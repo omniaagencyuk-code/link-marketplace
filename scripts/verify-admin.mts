@@ -393,6 +393,8 @@ console.log('\n--- what the websites CSV carries ---');
     status: 'active',
     niche: 'business',
     secondaryNiches: [],
+    createdAt: '2026-03-04T09:00:00.000Z',
+    updatedAt: '2026-06-01T12:00:00.000Z',
     language: 'en',
     verified: true,
     metrics: { domainRating: 40, organicTraffic: 1000, referringDomains: 10, audienceSplit: [] },
@@ -406,6 +408,28 @@ console.log('\n--- what the websites CSV carries ---');
     ],
     headlineService: null,
   } as unknown as Parameters<ReturnType<typeof websiteExportColumns>[number]['value']>[0];
+
+  {
+    /*
+      The arrival date, and the form it takes.
+
+      Raw rather than formatted, because this is the one difference between
+      the file and the screen that matters: a spreadsheet sorts an ISO string
+      correctly and sorts "4 Mar 2026" alphabetically, which files April
+      before January. A column that looked right on screen and sorted wrongly
+      in the file is the sort of thing nobody reports as a bug.
+    */
+    const columns = websiteExportColumns();
+    const added = columns.find((column) => column.header === 'Added');
+    yes('the file says when a listing arrived', Boolean(added));
+    is('as the raw timestamp, which sorts', added?.value(website), '2026-03-04T09:00:00.000Z');
+    // Beside the one it already had, so the pair reads as a pair.
+    is(
+      'next to when it last changed',
+      columns.findIndex((c) => c.header === 'Updated') - columns.findIndex((c) => c.header === 'Added'),
+      1,
+    );
+  }
 
   const trueCosts = {
     w1: { '': { 'guest-post': 9313, 'niche-edit': 4300 }, gambling: { 'guest-post': 22000 } },
