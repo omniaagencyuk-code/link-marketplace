@@ -266,6 +266,13 @@ export const adminNav: NavItem[] = [
     is not null, so they could not be merged even if it were a good idea.
   */
   { label: 'Publisher offers', href: '/admin/publisher-offers', icon: Store },
+  /*
+    Buying, beside selling. The Sales Centre reaches companies we want to
+    sell to; this builds orders we are placing with webmasters we buy from.
+    Separate entries because they are opposite directions of trade, and the
+    tables behind them share nothing.
+  */
+  { label: 'Buying orders', href: '/admin/buying', icon: ShoppingCart },
   { label: 'Sales Centre', href: '/admin/sales', icon: Target },
   { label: 'Package inventory', href: '/admin/packages', icon: Layers },
   /*

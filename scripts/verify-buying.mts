@@ -18,6 +18,7 @@
  */
 import { readDomain, readEmail, readLine, readOrder } from '../src/lib/buying/order-lines';
 import { orderTotals } from '../src/lib/buying/totals';
+import { mapHeaders, missingColumns, rowsToInputs } from '../src/lib/buying/order-csv';
 
 let failed = 0;
 const ok = (label: string) => console.log(`  PASS  ${label}`);
@@ -202,6 +203,74 @@ console.log('\n--- what the totals may claim ---');
   const empty = orderTotals([], rates);
   is('an empty order has no margin', empty.marginInBase, null);
   is('and no cost', empty.costInBase, null);
+}
+
+console.log('\n--- reading somebody else\u2019s spreadsheet ---');
+{
+  const columnsOf = (headers: string[]) => mapHeaders(headers).map((entry) => entry.column);
+
+  // The headings people actually use, rather than the ones we would ask for.
+  is('a plain set maps', columnsOf(['Domain', 'Email', 'Cost']).join(','), 'domain,contactEmail,cost');
+  is(
+    'and so do their synonyms',
+    columnsOf(['Site', 'Webmaster', 'We pay', 'Client price']).join(','),
+    'domain,contactEmail,cost,sell',
+  );
+  // Punctuation and case differ far more often than the word does.
+  is('punctuation is ignored', columnsOf(['contact_email']).join(','), 'contactEmail');
+  /*
+    A two-word alias is where that actually bites. `contact_email` survives
+    with the underscore merely stripped, because "contactemail" still
+    contains "contact" and the loose pass rescues it - so it proves nothing
+    on its own. "clientprice" contains no alias at all, and lands nowhere.
+  */
+  is('including between two words', columnsOf(['client_price']).join(','), 'sell');
+  is('and case', columnsOf(['DOMAIN']).join(','), 'domain');
+
+  /*
+    Exact before loose, so "Cost" takes the cost column whichever side of
+    "Cost currency" it sits on. Written the obvious way - one pass, first
+    match wins - the heading that merely contains the word gets there first
+    when it appears first, and every price lands in the wrong column.
+  */
+  is(
+    'an exact heading beats one that merely contains it',
+    columnsOf(['Cost currency', 'Cost']).join(','),
+    ',cost',
+  );
+  is('whichever order they appear in', columnsOf(['Cost', 'Cost currency']).join(','), 'cost,');
+
+  // Claimed once: the second cannot silently overwrite the first.
+  is('two costs do not both win', columnsOf(['Cost', 'Price']).join(','), 'cost,');
+  is('an unknown heading is ignored', columnsOf(['Domain', 'Invoice ref']).join(','), 'domain,');
+
+  /*
+    Asked before any row is read. A file with no cost column otherwise
+    produces one refusal per row saying "no cost" - two hundred of them,
+    each true and none of them the actual problem.
+  */
+  is('a file with everything needed is ready', missingColumns(mapHeaders(['Domain', 'Email', 'Cost'])).length, 0);
+  is(
+    'and one without a cost column says so once',
+    missingColumns(mapHeaders(['Domain', 'Email'])).join(','),
+    'cost',
+  );
+  is(
+    'naming each thing it is missing',
+    missingColumns(mapHeaders(['Notes'])).join(','),
+    'domain,contactEmail,cost',
+  );
+  // A sell price is optional, so its absence is not a reason to refuse a file.
+  is('a missing sell column is not missing', missingColumns(mapHeaders(['Domain', 'Email', 'Cost'])).join(','), '');
+
+  // Rows come through under the right field, ignoring the columns we skipped.
+  const headers = ['Site', 'Email', 'We pay', 'Invoice ref'];
+  const inputs = rowsToInputs(mapHeaders(headers), [
+    { Site: 'one.example', Email: 'a@one.example', 'We pay': '$150', 'Invoice ref': 'X-1' },
+  ]);
+  is('a row arrives under the mapped fields', inputs[0]?.domain, 'one.example');
+  is('with its price', inputs[0]?.cost, '$150');
+  is('and the ignored column is not carried', 'Invoice ref' in (inputs[0] ?? {}), false);
 }
 
 console.log(failed ? `\n  ${failed} FAILED\n` : '\n  all passed\n');
