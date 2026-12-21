@@ -253,6 +253,8 @@ run -f "$ROOT/supabase/tests/44_a_site_may_grow_more_than_a_hundredfold.sql" 2>&
 run -f "$ROOT/supabase/tests/45_when_a_listing_arrived.sql" 2>&1 | grep -v '^$'
 
 run -f "$ROOT/supabase/tests/46_when_a_listing_went_live.sql" 2>&1 | grep -v '^$'
+
+run -f "$ROOT/supabase/tests/47_an_order_we_are_placing.sql" 2>&1 | grep -v '^$'
 } | tee "$ASSERTIONS"
 
 # ------------------------------------------------------------- the verdict
