@@ -184,6 +184,29 @@ export function websiteExportColumns(
     { header: 'Turnaround min days', value: (w) => w.headlineService?.turnaroundMinDays ?? '' },
     { header: 'Turnaround max days', value: (w) => w.headlineService?.turnaroundMaxDays ?? '' },
     { header: 'Verified', value: (w) => (w.verified ? 'yes' : 'no') },
+    /*
+      When the listing arrived, beside when it last changed.
+
+      The raw timestamp, like `Updated` next to it: a spreadsheet sorts an
+      ISO string correctly and sorts "3 Feb 2026" alphabetically, which puts
+      April before January. The screen formats it; the file does not.
+
+      Admin-only without anything here doing the work. `websites` carries one
+      RLS policy - `is_admin()` - and the view the marketplace reads is
+      `security_invoker`, so a customer selecting either gets nothing at all.
+      This column is internal because the table is, not because the export
+      hides it.
+    */
+    { header: 'Added', value: (w) => w.createdAt },
+    /*
+      And when it became buyable, which is a different date.
+
+      Blank for every listing that went live before 0104 began recording the
+      transition. Left blank rather than filled with `Added`: the gap between
+      the two is routinely weeks, and a column of guesses in a file somebody
+      reconciles against is worse than a column of blanks.
+    */
+    { header: 'Went live', value: (w) => w.wentLiveAt ?? '' },
     { header: 'Updated', value: (w) => w.updatedAt },
   ];
 }

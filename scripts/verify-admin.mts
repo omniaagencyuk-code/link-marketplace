@@ -393,6 +393,9 @@ console.log('\n--- what the websites CSV carries ---');
     status: 'active',
     niche: 'business',
     secondaryNiches: [],
+    createdAt: '2026-03-04T09:00:00.000Z',
+    wentLiveAt: '2026-04-20T11:30:00.000Z',
+    updatedAt: '2026-06-01T12:00:00.000Z',
     language: 'en',
     verified: true,
     metrics: { domainRating: 40, organicTraffic: 1000, referringDomains: 10, audienceSplit: [] },
@@ -406,6 +409,51 @@ console.log('\n--- what the websites CSV carries ---');
     ],
     headlineService: null,
   } as unknown as Parameters<ReturnType<typeof websiteExportColumns>[number]['value']>[0];
+
+  {
+    /*
+      The arrival date, and the form it takes.
+
+      Raw rather than formatted, because this is the one difference between
+      the file and the screen that matters: a spreadsheet sorts an ISO string
+      correctly and sorts "4 Mar 2026" alphabetically, which files April
+      before January. A column that looked right on screen and sorted wrongly
+      in the file is the sort of thing nobody reports as a bug.
+    */
+    const columns = websiteExportColumns();
+    const added = columns.find((column) => column.header === 'Added');
+    yes('the file says when a listing arrived', Boolean(added));
+    is('as the raw timestamp, which sorts', added?.value(website), '2026-03-04T09:00:00.000Z');
+    // Beside the one it already had, so the pair reads as a pair.
+    /*
+      The date that is actually asked for, and the reason there are two
+      columns rather than one: a listing is created weeks before it is
+      published, so `Added` cannot answer "how long have we been selling
+      this".
+    */
+    const live = columns.find((column) => column.header === 'Went live');
+    yes('the file says when it went live', Boolean(live));
+    is('also raw', live?.value(website), '2026-04-20T11:30:00.000Z');
+    is(
+      'and it is a different date from when it arrived',
+      live?.value(website) === added?.value(website),
+      false,
+    );
+    // Blank, never the arrival date, when the transition was never recorded.
+    is('an unrecorded go-live is blank', live?.value({ ...website, wentLiveAt: null } as never), '');
+
+    /*
+      The three dates sit together and in that order, because a spreadsheet
+      is read left to right and "arrived, went live, last changed" is the
+      order they happen in. Asserted as a group rather than as one gap,
+      which is what broke when `Went live` was added between the other two.
+    */
+    is(
+      'the three dates are a block, in the order they happen',
+      ['Added', 'Went live', 'Updated'].map((h) => columns.findIndex((c) => c.header === h)).join(','),
+      [0, 1, 2].map((n) => columns.findIndex((c) => c.header === 'Added') + n).join(','),
+    );
+  }
 
   const trueCosts = {
     w1: { '': { 'guest-post': 9313, 'niche-edit': 4300 }, gambling: { 'guest-post': 22000 } },

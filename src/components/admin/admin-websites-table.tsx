@@ -53,7 +53,7 @@ import {
 import { BUYABLE_TOPICS, GENERAL_NICHE, acceptedNicheLabel } from '@/lib/config/accepted-niches';
 import { nicheName } from '@/lib/data/categories';
 import { countryShortNameOrUnknown, countrySourceLabel } from '@/lib/data/countries';
-import { formatCompactNumber, formatPrice, formatTurnaround } from '@/lib/utils/format';
+import { formatCompactNumber, formatDate, formatPrice, formatTurnaround } from '@/lib/utils/format';
 import {
   marginFor,
   losingPlacements,
@@ -1171,6 +1171,8 @@ export function AdminWebsitesTable({ initialSearch = '' }: { initialSearch?: str
               <Th className="text-right">Margin</Th>
               <Th>Turnaround</Th>
               <Th>Status</Th>
+              <Th>Added</Th>
+              <Th>Went live</Th>
               <Th className="w-12 text-right">
                 <span className="sr-only">Actions</span>
               </Th>
@@ -1259,6 +1261,22 @@ export function AdminWebsitesTable({ initialSearch = '' }: { initialSearch?: str
                 </Td>
                 <Td>
                   <WebsiteStatusBadge status={website.status} />
+                </Td>
+                {/*
+                  When this listing was added. Formatted here and raw in the
+                  export, because a person reads a date and a spreadsheet
+                  sorts one.
+                */}
+                <Td className="text-[13px] whitespace-nowrap text-ink-soft">
+                  {website.createdAt ? formatDate(website.createdAt) : '—'}
+                </Td>
+                {/*
+                  A dash, not the arrival date, for anything that went live
+                  before it was recorded. The two are weeks apart and only
+                  one of them is known.
+                */}
+                <Td className="text-[13px] whitespace-nowrap text-ink-soft">
+                  {website.wentLiveAt ? formatDate(website.wentLiveAt) : '—'}
                 </Td>
                 <Td className="text-right">
                   <Dropdown

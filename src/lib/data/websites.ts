@@ -297,6 +297,13 @@ function buildWebsite(raw: RawWebsite, index: number): Website {
     rating: Number((4.1 + random() * 0.9).toFixed(1)),
     completedOrders: Math.round(18 + random() * 420),
     createdAt,
+    /*
+      A clone has no history of when anything was published, so the mock
+      store says so rather than inventing one. The admin column reads "—"
+      against every row, which is exactly what it does against real
+      inventory that went live before 0104 recorded it.
+    */
+    wentLiveAt: null,
     updatedAt,
   };
 }

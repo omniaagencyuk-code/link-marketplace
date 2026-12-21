@@ -334,6 +334,16 @@ export interface Website {
   rating: number;
   completedOrders: number;
   createdAt: string;
+  /**
+   * When this listing first became buyable, not when its row appeared.
+   *
+   * Null for every listing that went live before it was recorded: the
+   * transition was never written down, and `created_at` is a different fact
+   * - weeks earlier, because a draft is approved priced at zero and switched
+   * off, and publishing is the step that makes it sellable. An unknown date
+   * is left unknown rather than filled in with the nearest one to hand.
+   */
+  wentLiveAt: string | null;
   updatedAt: string;
 }
 
